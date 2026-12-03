@@ -5,6 +5,10 @@ import java.util.List;
 
 /** Originator. All actors resolve one input against the same start-of-turn door state. */
 public final class GameWorld {
+  /**
+   * MEMENTO DEMO: the payload saved by a snapshot. Each turn creates a new State; these lists and
+   * their Move/Echo/Position values are immutable, so later play cannot change an earlier save.
+   */
   public record State(
       int room,
       Position player,
@@ -100,16 +104,25 @@ public final class GameWorld {
     return "Ready to record echo " + (state.echoes().size() + 1) + ".";
   }
 
+  // === MEMENTO DEMO: SAVE AND RESTORE (Originator) ===
+  /**
+   * Creates the actual savestate. GameSnapshot wraps the current immutable State, including every
+   * echo's route, position and playback cursor. No serialization or mutable world copy is needed.
+   */
   public GameSnapshot capture(String label) {
     return new GameSnapshot(state, label);
   }
 
+  /** Restores the saved payload as one unit, rather than undoing individual moves or fields. */
   public void restore(GameSnapshot snapshot) {
     if (snapshot == null) throw new IllegalArgumentException("Snapshot is required");
     state = snapshot.state();
+    // A cross-chamber restore also needs that chamber's correct origin for the next echo rewind.
     if (loopOrigin == null || loopOrigin.state().room() != state.room())
       loopOrigin = new GameSnapshot(initialState(state.room()), "Loop origin");
   }
+
+  // === END MEMENTO SAVE AND RESTORE ===
 
   /** Preserve the recordings, use the origin Memento to rewind the world, then spawn all actors. */
   public String createEcho() {

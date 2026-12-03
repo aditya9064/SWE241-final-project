@@ -128,6 +128,16 @@ Actual level screenshots and validated input routes are in `docs/` and `referenc
 
 ## Memento architecture
 
+**Presentation starting point:** open [the highlighted save/restore section in GameWorld.java](src/main/java/com/chronoshift/model/GameWorld.java#L107-L125), or search the code for **`MEMENTO DEMO`**. The actual savestate is created by `return new GameSnapshot(state, label);`; restoration assigns the saved state back with `state = snapshot.state();`.
+
+| Pattern role | Code to show | Responsibility |
+| --- | --- | --- |
+| Originator | [GameWorld.capture / restore](src/main/java/com/chronoshift/model/GameWorld.java#L107-L125) | Creates and restores the savestate |
+| Memento | [GameSnapshot](src/main/java/com/chronoshift/model/GameSnapshot.java#L3-L17) | Holds the private immutable state payload |
+| Caretaker | [TimelineManager](src/main/java/com/chronoshift/model/TimelineManager.java#L20-L54) | Stores snapshots and hands them back for undo, redo or anchor restore |
+
+For a one-minute explanation and exact game inputs, use the [Memento presentation walkthrough](references/MEMENTO-DEMO.md). Saves are in memory for the current session.
+
 ```mermaid
 flowchart LR
     View[GameView: JavaFX input and rendering] --> World[GameWorld: Originator]

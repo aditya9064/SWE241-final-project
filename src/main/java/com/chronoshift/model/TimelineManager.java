@@ -19,6 +19,7 @@ public final class TimelineManager {
 
   public void record(GameWorld world, String label) {
     if (cursor + 1 < history.size()) history.subList(cursor + 1, history.size()).clear();
+    // MEMENTO DEMO: the Caretaker asks for a save and stores it without unpacking its State.
     history.add(world.capture(label));
     if (history.size() > LIMIT) history.remove(0);
     cursor = history.size() - 1;
@@ -35,16 +36,19 @@ public final class TimelineManager {
   public boolean seek(GameWorld world, int index) {
     if (index < 0 || index >= history.size() || index == cursor) return false;
     cursor = index;
+    // Undo, redo and timeline clicks all return a stored Memento to its Originator.
     world.restore(history.get(cursor));
     return true;
   }
 
   public void saveCheckpoint(GameWorld world) {
+    // MEMENTO DEMO: pressing C creates an explicit savestate, independent of the undo history.
     checkpoint = world.capture("Saved anchor");
   }
 
   public boolean restoreCheckpoint(GameWorld world) {
     if (checkpoint == null) return false;
+    // Pressing V restores that exact savestate, including every echo's replay progress.
     world.restore(checkpoint);
     record(world, "Anchor restored");
     return true;
