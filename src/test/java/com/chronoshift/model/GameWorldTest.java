@@ -215,7 +215,7 @@ class GameWorldTest {
       for (int i = 0; i < room - 1; i++)
         echoes.add(new Echo(i + 1, List.of(Move.WAIT), w.room().exitPlates().get(i), 1, 1));
       var state =
-          new GameWorld.State(
+          new GameState(
               room, w.room().exit(), true, false, true, false, 0, 1, 1, List.of(), echoes);
       w.restore(new GameSnapshot(state, "too few bodies"));
       assertFalse(w.exitOpen());
@@ -226,17 +226,17 @@ class GameWorldTest {
   @Test
   void undoAndRedoRestoreEchoCreationAndEntirePreCreationRoute() {
     var w = new GameWorld(1);
-    var t = new TimelineManager();
-    t.begin(w);
+    TimelineManager<GameSnapshot> t = new TimelineManager<>(w);
+    t.begin();
     move(w, Move.LEFT, Move.LEFT);
-    t.record(w, "walk");
+    t.record("walk");
     var before = w.state();
-    t.record(w, w.createEcho());
+    t.record(w.createEcho());
     var after = w.state();
-    assertTrue(t.undo(w));
+    assertTrue(t.undo());
     assertEquals(before, w.state());
     assertTrue(w.state().echoes().isEmpty());
-    assertTrue(t.redo(w));
+    assertTrue(t.redo());
     assertEquals(after, w.state());
   }
 
@@ -244,14 +244,14 @@ class GameWorldTest {
   void undoAndRedoRestoreEveryActorsCursorAndPosition() {
     var w = new GameWorld(1);
     echoOnA(w);
-    var t = new TimelineManager();
-    t.begin(w);
+    TimelineManager<GameSnapshot> t = new TimelineManager<>(w);
+    t.begin();
     var before = w.state();
-    t.record(w, w.waitTurn());
+    t.record(w.waitTurn());
     var after = w.state();
-    assertTrue(t.undo(w));
+    assertTrue(t.undo());
     assertEquals(before, w.state());
-    assertTrue(t.redo(w));
+    assertTrue(t.redo());
     assertEquals(after, w.state());
     assertEquals(1, w.state().echoes().get(0).cursor());
   }
@@ -278,12 +278,12 @@ class GameWorldTest {
     var w = new GameWorld(1);
     echoOnA(w);
     var original = w.state().echoes().get(0).recording();
-    var t = new TimelineManager();
-    t.begin(w);
-    t.record(w, w.waitTurn());
-    t.record(w, w.waitTurn());
-    assertTrue(t.undo(w));
-    t.record(w, w.move(1, 0));
+    TimelineManager<GameSnapshot> t = new TimelineManager<>(w);
+    t.begin();
+    t.record(w.waitTurn());
+    t.record(w.waitTurn());
+    assertTrue(t.undo());
+    t.record(w.move(1, 0));
     assertFalse(t.canRedo());
     assertEquals(original, w.state().echoes().get(0).recording());
     assertEquals(3, t.snapshots().size());
@@ -359,13 +359,13 @@ class GameWorldTest {
     var w = new GameWorld(2);
     echoOnA(w);
     w.waitTurn();
-    var t = new TimelineManager();
-    t.begin(w);
-    t.saveCheckpoint(w);
+    TimelineManager<GameSnapshot> t = new TimelineManager<>(w);
+    t.begin();
+    t.saveCheckpoint();
     var expected = w.state();
-    for (int i = 0; i < 160; i++) t.record(w, w.waitTurn());
+    for (int i = 0; i < 160; i++) t.record(w.waitTurn());
     assertEquals(120, t.snapshots().size());
-    assertTrue(t.restoreCheckpoint(w));
+    assertTrue(t.restoreCheckpoint());
     assertEquals(expected, w.state());
   }
 
@@ -376,7 +376,7 @@ class GameWorldTest {
     Position belowGate = w.room().gate().step(0, 1);
     Echo crossing = new Echo(2, List.of(Move.UP), belowGate, 0, 1);
     var before =
-        new GameWorld.State(
+        new GameState(
             2,
             w.room().start(),
             false,
@@ -395,7 +395,7 @@ class GameWorldTest {
     var result = w.state();
     w.restore(
         new GameSnapshot(
-            new GameWorld.State(
+            new GameState(
                 2,
                 before.player(),
                 false,

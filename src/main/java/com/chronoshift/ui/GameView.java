@@ -39,7 +39,7 @@ public final class GameView {
   private final Image key = image("key.png");
   private final RoomRenderer roomRenderer = new RoomRenderer();
   private final GameWorld world = new GameWorld(1);
-  private final TimelineManager timeline = new TimelineManager();
+  private final TimelineManager<GameSnapshot> timeline = new TimelineManager<>(world);
   private final Set<KeyCode> held = new HashSet<>();
   private final List<Hit> hits = new ArrayList<>();
   private boolean paused, choosingRoom, sound = true;
@@ -58,7 +58,7 @@ public final class GameView {
 
   public GameView(Stage stage) {
     this.stage = stage;
-    timeline.begin(world);
+    timeline.begin();
   }
 
   private Image image(String file) {
@@ -244,7 +244,7 @@ public final class GameView {
 
   private void act(String result) {
     if (result == null) return;
-    timeline.record(world, result);
+    timeline.record(result);
     if (!result.equals("Moved")) {
       message = result;
       if (!result.startsWith("Blocked") && !result.startsWith("Waited")) beep(600);
@@ -277,13 +277,13 @@ public final class GameView {
   }
 
   private void save() {
-    timeline.saveCheckpoint(world);
+    timeline.saveCheckpoint();
     message = "Anchor saved. V restores every actor, recording and playback cursor.";
     beep(850);
   }
 
   private void restore() {
-    if (timeline.restoreCheckpoint(world)) {
+    if (timeline.restoreCheckpoint()) {
       resetActorAnimation();
       flash = 1;
       message = "Anchor restored, including every echo and its replay progress.";
@@ -292,7 +292,7 @@ public final class GameView {
   }
 
   private void rewind(boolean redo) {
-    if (redo ? timeline.redo(world) : timeline.undo(world)) {
+    if (redo ? timeline.redo() : timeline.undo()) {
       resetActorAnimation();
       flash = 1;
       message =
@@ -304,7 +304,7 @@ public final class GameView {
   }
 
   private void seek(int index) {
-    if (timeline.seek(world, index)) {
+    if (timeline.seek(index)) {
       resetActorAnimation();
       flash = 1;
       message = "Restored move " + world.state().moves() + ": all actors and recordings restored.";
@@ -313,7 +313,7 @@ public final class GameView {
 
   private void restart() {
     world.reset(world.state().room());
-    timeline.begin(world);
+    timeline.begin();
     held.clear();
     paused = false;
     message = "Chamber restarted. A new timeline begins.";
@@ -327,7 +327,7 @@ public final class GameView {
       world.reset(1);
       seconds = 0;
     } else world.reset(world.state().room() + 1);
-    timeline.begin(world);
+    timeline.begin();
     message = world.room().briefing();
     resetActorAnimation();
   }
@@ -769,7 +769,7 @@ public final class GameView {
 
   public void selectRoom(int number) {
     world.reset(number);
-    timeline.begin(world);
+    timeline.begin();
     held.clear();
     choosingRoom = false;
     paused = false;
