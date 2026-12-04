@@ -4,26 +4,26 @@ import java.util.*;
 
 /** Immutable level geometry shared by collision rules, replay spawn points and the renderer. */
 public final class PuzzleRoom {
-  public enum Theme {
-    RESEARCH,
-    REACTOR,
-    VAULT,
-    FOUNDRY,
-    SWITCHYARD,
-    INTERFERENCE,
-    ARCHIVE,
-    SINGULARITY
-  }
+    public enum Theme {
+        RESEARCH,
+        REACTOR,
+        VAULT,
+        FOUNDRY,
+        SWITCHYARD,
+        INTERFERENCE,
+        ARCHIVE,
+        SINGULARITY
+    }
 
-  private final int number;
-  private final String title, subtitle, briefing;
-  private final Theme theme;
-  private final List<String> tiles;
-  private final Position start, key, gate, exit;
-  private final Map<String, Position> plates;
-  private final int maxEchoes;
-  private final Map<Character, DoorRule> doorRules;
-  private final Map<Character, Position> doors;
+    private final int number;
+    private final String title, subtitle, briefing;
+    private final Theme theme;
+    private final List<String> tiles;
+    private final Position start, key, gate, exit;
+    private final Map<String, Position> plates;
+    private final int maxEchoes;
+    private final Map<Character, DoorRule> doorRules;
+    private final Map<Character, Position> doors;
 
   private PuzzleRoom(
       int number,
