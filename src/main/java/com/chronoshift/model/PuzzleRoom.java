@@ -8,6 +8,10 @@ public final class PuzzleRoom {
     RESEARCH,
     REACTOR,
     VAULT,
+    OBSERVATORY,
+    BLINDSPOT,
+    WATCHTOWER,
+    RIFT,
     FOUNDRY,
     SWITCHYARD,
     INTERFERENCE,
@@ -22,6 +26,7 @@ public final class PuzzleRoom {
   private final Position start, key, gate, exit;
   private final Map<String, Position> plates;
   private final int maxEchoes;
+  private final int moveLimit;
   private final Map<Character, DoorRule> doorRules;
   private final Map<Character, Position> doors;
 
@@ -47,6 +52,21 @@ public final class PuzzleRoom {
       int maxEchoes,
       boolean startIsPlateC,
       Map<Character, DoorRule> rules) {
+    this(number, title, subtitle, briefing, theme, tiles, maxEchoes, startIsPlateC, rules, 0);
+  }
+
+  private PuzzleRoom(
+      int number,
+      String title,
+      String subtitle,
+      String briefing,
+      Theme theme,
+      List<String> tiles,
+      int maxEchoes,
+      boolean startIsPlateC,
+      Map<Character, DoorRule> rules,
+      int moveLimit) {
+    this.moveLimit = moveLimit;
     this.doorRules = Map.copyOf(rules);
     this.number = number;
     this.title = title;
@@ -67,9 +87,12 @@ public final class PuzzleRoom {
       }
     }
     start = Objects.requireNonNull(markers.get('S'));
-    key = Objects.requireNonNull(markers.get('K'));
-    gate = Objects.requireNonNull(markers.get('G'));
     exit = Objects.requireNonNull(markers.get('X'));
+    // Rift chambers have no key or gate: reaching the exit is enough.
+    key = markers.get('K');
+    gate = markers.get('G');
+    if ((key == null) != (gate == null) || (key == null && number < RIFT_BASE))
+      throw new IllegalArgumentException("Room " + number + " needs both a key and a gate");
     Map<String, Position> pads = new LinkedHashMap<>();
     for (char c : "ABC".toCharArray())
       if (markers.containsKey(c)) pads.put(String.valueOf(c), markers.get(c));
@@ -200,6 +223,25 @@ public final class PuzzleRoom {
     return number > 3;
   }
 
+  /** Paradox Sector: from chamber 4 on, echoes can see the player. Not inside the Rift. */
+  public boolean vision() {
+    return number >= PARADOX_START && !rift();
+  }
+
+  public boolean rift() {
+    return number >= RIFT_BASE;
+  }
+
+  /** Rift chambers swap left/right and up/down. */
+  public boolean mirrored() {
+    return rift();
+  }
+
+  /** 0 means no limit. */
+  public int moveLimit() {
+    return moveLimit;
+  }
+
   public Map<Character, Position> doors() {
     return doors;
   }
@@ -213,11 +255,15 @@ public final class PuzzleRoom {
       case 1 -> "INTRO";
       case 2 -> "BRANCHES";
       case 3 -> "MULTI-ECHO";
-      case 4 -> "RELEASE";
-      case 5 -> "ALTERNATE";
-      case 6 -> "SYNCHRONIZE";
-      case 7 -> "ESCORT";
-      default -> "MASTER";
+      case 4 -> "LOOK AWAY";
+      case 5 -> "BLIND SPOT";
+      case 6 -> "WATCHTOWER";
+      case 7 -> "RELEASE";
+      case 8 -> "ALTERNATE";
+      case 9 -> "SYNCHRONIZE";
+      case 10 -> "ESCORT";
+      case 11 -> "MASTER";
+      default -> "RIFT";
     };
   }
 
@@ -226,6 +272,10 @@ public final class PuzzleRoom {
       case RESEARCH -> "#66f9f0";
       case REACTOR -> "#ffbf57";
       case VAULT -> "#bc82ff";
+      case OBSERVATORY -> "#ff8a5c";
+      case BLINDSPOT -> "#ffd166";
+      case WATCHTOWER -> "#ff5c7a";
+      case RIFT -> "#ff4fd8";
       case FOUNDRY -> "#ff9e78";
       case SWITCHYARD -> "#6cf7ca";
       case INTERFERENCE -> "#91baff";
@@ -241,6 +291,10 @@ public final class PuzzleRoom {
       case INTERFERENCE -> -.25;
       case ARCHIVE -> -.18;
       case SINGULARITY -> .35;
+      case OBSERVATORY -> -.08;
+      case BLINDSPOT -> .12;
+      case WATCHTOWER -> -.3;
+      case RIFT -> .55;
       default -> 0;
     };
   }
@@ -372,8 +426,57 @@ public final class PuzzleRoom {
               false),
           new PuzzleRoom(
               4,
+              "Don't look back",
+              "PARADOX OBSERVATORY / SECTOR 04",
+              "Your echo can see 3 tiles ahead. If it sees you: paradox. Hold A, then bump into a"
+                  + " wall so your echo looks away.",
+              Theme.OBSERVATORY,
+              blueprint(
+                  10,
+                  6,
+                  "S:1,4 K:2,1 G:3,1 A:6,3 X:8,1",
+                  List.of(List.of(p(1, 4), p(1, 1), p(8, 1)), List.of(p(1, 4), p(6, 4), p(6, 1)))),
+              1,
+              false),
+          new PuzzleRoom(
+              5,
+              "Blind spot",
+              "PARADOX CORRIDOR / SECTOR 05",
+              "Echoes only see forward. Hold B for the key shutter, then hide out of sight while"
+                  + " your echo walks past. Follow behind it.",
+              Theme.BLINDSPOT,
+              blueprint(
+                  12,
+                  6,
+                  "S:2,3 B:1,3 b:4,2 K:4,1 A:10,3 G:9,2 X:9,1",
+                  List.of(
+                      List.of(p(1, 3), p(10, 3)),
+                      List.of(p(4, 3), p(4, 1)),
+                      List.of(p(7, 3), p(7, 4)),
+                      List.of(p(9, 3), p(9, 1)))),
+              1,
+              false,
+              Map.of('b', DoorRule.held("B"))),
+          new PuzzleRoom(
+              6,
+              "Watchtower",
+              "PARADOX JUNCTION / SECTOR 06",
+              "Plate A sits on a crossroads, so your echo cannot bump to look away. Choose which"
+                  + " way it arrives. B opens shutter b.",
+              Theme.WATCHTOWER,
+              blueprint(
+                  13,
+                  9,
+                  "S:6,7 K:1,4 A:6,4 B:11,4 G:6,2 b:9,1 X:11,1",
+                  List.of(
+                      List.of(p(6, 7), p(6, 1), p(11, 1)), List.of(p(1, 4), p(11, 4)))),
+              2,
+              false,
+              Map.of('b', DoorRule.held("B"))),
+          new PuzzleRoom(
+              7,
               "The release lock",
-              "FOUNDRY / SECTOR 04",
+              "FOUNDRY / SECTOR 07",
               "Open the red gate with A, then release A for shutter a. Record a short hold and step"
                   + " off. Parking your echo will trap you.",
               Theme.FOUNDRY,
@@ -386,9 +489,9 @@ public final class PuzzleRoom {
               false,
               Map.of('a', DoorRule.clear("A"))),
           new PuzzleRoom(
-              5,
+              8,
               "Switchback relay",
-              "SWITCHYARD / SECTOR 05",
+              "SWITCHYARD / SECTOR 08",
               "One echo must visit A, B, A, then B. Record pauses at each stop. Cross the matching"
                   + " shutters during each handoff.",
               Theme.SWITCHYARD,
@@ -403,9 +506,9 @@ public final class PuzzleRoom {
               false,
               Map.of('a', DoorRule.held("B"), 'b', DoorRule.held("A"), 'c', DoorRule.held("B"))),
           new PuzzleRoom(
-              6,
+              9,
               "Phase alignment",
-              "INTERFERENCE LAB / SECTOR 06",
+              "INTERFERENCE LAB / SECTOR 09",
               "Delay the shorter A route to match B. Both plates must overlap for i, then both must"
                   + " clear for o. Use recorded waits.",
               Theme.INTERFERENCE,
@@ -421,9 +524,9 @@ public final class PuzzleRoom {
               false,
               Map.of('i', DoorRule.all("AB"), 'o', DoorRule.none("AB"))),
           new PuzzleRoom(
-              7,
+              10,
               "The moving bridge",
-              "ECHO ARCHIVE / SECTOR 07",
+              "ECHO ARCHIVE / SECTOR 10",
               "Escort yourself through a, b and c as one echo travels A to B to C. Record holds"
                   + " along its journey; wait to meet each window.",
               Theme.ARCHIVE,
@@ -440,9 +543,9 @@ public final class PuzzleRoom {
               false,
               Map.of('a', DoorRule.held("A"), 'b', DoorRule.held("B"), 'c', DoorRule.held("C"))),
           new PuzzleRoom(
-              8,
+              11,
               "Singularity protocol",
-              "SINGULARITY / SECTOR 08",
+              "SINGULARITY / SECTOR 11",
               "Pass q with one plate on, r with both on, then s with both off. Shutter p pulses on"
                   + " beats 2–3 of six. Align both recordings.",
               Theme.SINGULARITY,
@@ -466,11 +569,98 @@ public final class PuzzleRoom {
                   's',
                   DoorRule.none("AB"))));
 
+  /** First chamber number where echoes can see you. */
+  public static final int PARADOX_START = 4;
+
+  /** Rift chambers are numbered from here so they never collide with the campaign. */
+  public static final int RIFT_BASE = 101;
+
+  private static final List<PuzzleRoom> RIFTS =
+      List.of(
+          new PuzzleRoom(
+              101,
+              "Mirror walk",
+              "PARADOX RIFT",
+              "Controls are mirrored. Reach the exit before your moves run out.",
+              Theme.RIFT,
+              blueprint(
+                  9, 7, "S:1,1 X:7,5", List.of(List.of(p(1, 1), p(4, 1), p(4, 5), p(7, 5)))),
+              0,
+              false,
+              Map.of(),
+              12),
+          new PuzzleRoom(
+              102,
+              "Pulse gate",
+              "PARADOX RIFT",
+              "Mirrored controls. The shutter opens on beat 3 of every 4.",
+              Theme.RIFT,
+              blueprint(10, 5, "S:1,2 p:5,2 X:8,2", List.of(List.of(p(1, 2), p(8, 2)))),
+              0,
+              false,
+              Map.of('p', DoorRule.pulse(4, 2, 1)),
+              12),
+          new PuzzleRoom(
+              103,
+              "Twin shutters",
+              "PARADOX RIFT",
+              "Mirrored controls. Two shutters pulse out of step. Time both.",
+              Theme.RIFT,
+              blueprint(
+                  10,
+                  7,
+                  "S:1,1 p:4,1 q:8,3 X:8,5",
+                  List.of(List.of(p(1, 1), p(8, 1), p(8, 5)))),
+              0,
+              false,
+              Map.of('p', DoorRule.pulse(3, 0, 1), 'q', DoorRule.pulse(3, 2, 1)),
+              15),
+          new PuzzleRoom(
+              104,
+              "False paths",
+              "PARADOX RIFT",
+              "Mirrored controls and dead ends. Very few spare moves.",
+              Theme.RIFT,
+              blueprint(
+                  9,
+                  7,
+                  "S:4,5 X:7,1",
+                  List.of(
+                      List.of(p(4, 5), p(4, 1), p(7, 1)),
+                      List.of(p(4, 3), p(1, 3)),
+                      List.of(p(4, 1), p(1, 1)),
+                      List.of(p(4, 5), p(7, 5)))),
+              0,
+              false,
+              Map.of(),
+              9),
+          new PuzzleRoom(
+              105,
+              "Echo bridge",
+              "PARADOX RIFT",
+              "Mirrored controls. Record a quick echo onto A to open shutter a, then cross.",
+              Theme.RIFT,
+              blueprint(
+                  10,
+                  6,
+                  "S:1,1 A:1,4 a:5,1 X:8,1",
+                  List.of(List.of(p(1, 1), p(8, 1)), List.of(p(1, 1), p(1, 4)))),
+              1,
+              false,
+              Map.of('a', DoorRule.held("A")),
+              13));
+
+  public static List<Integer> riftNumbers() {
+    return RIFTS.stream().map(PuzzleRoom::number).toList();
+  }
+
   public static int count() {
     return ROOMS.size();
   }
 
   public static PuzzleRoom of(int number) {
+    if (number >= RIFT_BASE && number < RIFT_BASE + RIFTS.size())
+      return RIFTS.get(number - RIFT_BASE);
     if (number < 1 || number > ROOMS.size())
       throw new IllegalArgumentException("Unknown room: " + number);
     return ROOMS.get(number - 1);

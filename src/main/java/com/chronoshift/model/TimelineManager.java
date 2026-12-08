@@ -54,6 +54,11 @@ public final class TimelineManager {
     return true;
   }
 
+  /** The Memento for the current moment, for example to return to after the Paradox Rift. */
+  public GameSnapshot current() {
+    return history.get(cursor);
+  }
+
   public int cursor() {
     return cursor;
   }

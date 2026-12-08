@@ -20,15 +20,48 @@ public final class GameWorld {
       int facing,
       int turn,
       List<Move> recording,
-      List<Echo> echoes) {
+      List<Echo> echoes,
+      boolean paradox) {
     public State {
       recording = List.copyOf(recording);
       echoes = List.copyOf(echoes);
     }
+
+    /** A state where no echo has seen the player. */
+    public State(
+        int room,
+        Position player,
+        boolean keyCollected,
+        boolean hasKey,
+        boolean accessGranted,
+        boolean complete,
+        int moves,
+        int facing,
+        int turn,
+        List<Move> recording,
+        List<Echo> echoes) {
+      this(
+          room,
+          player,
+          keyCollected,
+          hasKey,
+          accessGranted,
+          complete,
+          moves,
+          facing,
+          turn,
+          recording,
+          echoes,
+          false);
+    }
   }
+
+  /** How many tiles an echo can see in front of itself. */
+  public static final int SIGHT_RANGE = 3;
 
   private State state;
   private GameSnapshot loopOrigin;
+  private boolean visionEnabled = true;
 
   public GameWorld(int room) {
     reset(room);
@@ -41,12 +74,13 @@ public final class GameWorld {
   }
 
   private State initialState(int room) {
+    PuzzleRoom r = PuzzleRoom.of(room);
     return new State(
         room,
-        PuzzleRoom.of(room).start(),
+        r.start(),
         false,
         false,
-        false,
+        r.gate() == null,
         false,
         0,
         1,
@@ -85,12 +119,66 @@ public final class GameWorld {
     return rule.open(pressed, state.turn());
   }
 
+  // === PARADOX SECTOR: echoes can see ===
+  /** Test hook: lets a test compare a chamber with and without the paradox rule. */
+  void setVisionEnabled(boolean enabled) {
+    visionEnabled = enabled;
+  }
+
+  public boolean visionActive() {
+    return visionEnabled && room().vision();
+  }
+
+  /**
+   * The tiles an echo is watching: up to {@link #SIGHT_RANGE} tiles straight ahead. Walls, closed
+   * gates and closed shutters block its view. The echo's own tile is not included.
+   */
+  public List<Position> sightLine(Echo echo) {
+    List<Position> seen = new ArrayList<>();
+    Position at = echo.position();
+    for (int i = 0; i < SIGHT_RANGE; i++) {
+      at = echo.look().from(at);
+      if (blocksSight(at)) break;
+      seen.add(at);
+    }
+    return seen;
+  }
+
+  private boolean blocksSight(Position p) {
+    PuzzleRoom r = room();
+    if (!r.walkable(p)) return true;
+    if (p.equals(r.gate()) && !gateOpen()) return true;
+    if (p.equals(r.exit()) && !exitOpen()) return true;
+    return r.doors().containsKey(r.tile(p)) && !doorOpen(r.tile(p));
+  }
+
+  /** The id of an echo that can currently see the player, or 0 if none can. */
+  public int seenBy() {
+    if (!visionActive()) return 0;
+    for (Echo echo : state.echoes())
+      if (sightLine(echo).contains(state.player())) return echo.id();
+    return 0;
+  }
+
+  /** Rift chambers give a small move budget. */
+  public int movesLeft() {
+    int limit = room().moveLimit();
+    return limit == 0 ? Integer.MAX_VALUE : Math.max(0, limit - state.moves());
+  }
+
+  public boolean outOfMoves() {
+    return !state.complete() && movesLeft() == 0;
+  }
+
+  // === END PARADOX SECTOR ===
+
   public boolean exitOpen() {
     return state.accessGranted() && platesHeld();
   }
 
   public boolean canCreateEcho() {
     return !state.complete()
+        && !state.paradox()
         && !state.recording().isEmpty()
         && state.echoes().size() < room().maxEchoes();
   }
@@ -150,6 +238,8 @@ public final class GameWorld {
 
   public String move(int dx, int dy) {
     if (Math.abs(dx) + Math.abs(dy) != 1) return null;
+    // Inside the Rift the controls are mirrored.
+    if (room().mirrored()) return advance(Move.direction(-dx, -dy));
     return advance(Move.direction(dx, dy));
   }
 
@@ -159,7 +249,7 @@ public final class GameWorld {
 
   /** A blocked input is still a recorded turn, so it can synchronize other actors. */
   private String advance(Move input) {
-    if (state.complete()) return null;
+    if (state.complete() || state.paradox() || outOfMoves()) return null;
     boolean gateWasOpen = gateOpen(), exitWasOpen = exitOpen();
     Position next = resolve(state.player(), input, gateWasOpen, exitWasOpen);
     List<Echo> actors = new ArrayList<>();
@@ -194,6 +284,25 @@ public final class GameWorld {
             state.turn() + 1,
             route,
             actors);
+    int watcher = complete ? 0 : seenBy();
+    if (watcher > 0) {
+      state =
+          new State(
+              state.room(),
+              state.player(),
+              state.keyCollected(),
+              state.hasKey(),
+              state.accessGranted(),
+              false,
+              state.moves(),
+              state.facing(),
+              state.turn(),
+              state.recording(),
+              state.echoes(),
+              true);
+      return "PARADOX: Echo 0" + watcher + " saw you. The timeline is tearing apart.";
+    }
+    if (outOfMoves()) return "Out of moves. The Rift collapses around you.";
     if (complete)
       return room().timingPuzzle()
           ? "Chamber solved. The timing sequence is complete."

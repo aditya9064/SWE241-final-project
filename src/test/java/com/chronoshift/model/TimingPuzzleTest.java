@@ -26,11 +26,11 @@ class TimingPuzzleTest {
 
   static List<List<Move>> programs(int level) {
     return switch (level) {
-      case 4 -> List.of(route("DDRR...L"));
-      case 5 -> List.of(route("DRR...RR..LL..RR"));
-      case 6 -> List.of(route("...LLLU..D"), route("RRRRUUR..L"));
-      case 7 -> List.of(route("DRRR....RRRR....RRRR"));
-      case 8 -> List.of(route("LLLL........R"), route("......RRRR..L"));
+      case 7 -> List.of(route("DDRR...L"));
+      case 8 -> List.of(route("DRR...RR..LL..RR"));
+      case 9 -> List.of(route("...LLLU..D"), route("RRRRUUR..L"));
+      case 10 -> List.of(route("DRRR....RRRR....RRRR"));
+      case 11 -> List.of(route("LLLL........R"), route("......RRRR..L"));
       default -> throw new IllegalArgumentException();
     };
   }
@@ -90,6 +90,7 @@ class TimingPuzzleTest {
                 + s.echoes();
         if (!visited.add(key)) continue;
         if (s.complete()) return node.path();
+        if (s.paradox()) continue; // Being seen ends this branch: the Rift is not a solution.
         if (visited.size() > 50000)
           throw new AssertionError("Timed search exceeded its finite state bound");
         for (Move m : List.of(Move.WAIT, Move.UP, Move.DOWN, Move.LEFT, Move.RIGHT)) {
@@ -108,7 +109,7 @@ class TimingPuzzleTest {
 
   @Test
   void allFiveTimingLevelsHaveExecutableSolutions() {
-    for (int level = 4; level <= 8; level++) {
+    for (int level = 7; level <= 11; level++) {
       var w = prepare(level);
       List<Move> path = solve(w);
       assertNotNull(path, "Missing timed solution for level " + level);
@@ -122,13 +123,13 @@ class TimingPuzzleTest {
 
   @Test
   void timingLevelsHaveNoSoloSolution() {
-    for (int level = 4; level <= 8; level++)
+    for (int level = 7; level <= 11; level++)
       assertNull(solve(new GameWorld(level)), "Solo bypass in level " + level);
   }
 
   @Test
   void parkingOnFirstPlateCannotSolveAnyTimingLevel() {
-    for (int level = 4; level <= 8; level++) {
+    for (int level = 7; level <= 11; level++) {
       var room = PuzzleRoom.of(level);
       List<List<Move>> parked = new ArrayList<>();
       for (List<Move> full : programs(level)) {
@@ -149,7 +150,7 @@ class TimingPuzzleTest {
 
   @Test
   void waitingUntilAllRecordingsFinishMissesTheRequiredWindows() {
-    for (int level = 4; level <= 8; level++) {
+    for (int level = 7; level <= 11; level++) {
       var w = prepare(level);
       int length = programs(level).stream().mapToInt(List::size).max().orElseThrow();
       for (int i = 0; i < length + 1; i++) w.waitTurn();
@@ -159,19 +160,19 @@ class TimingPuzzleTest {
 
   @Test
   void removingAlignmentWaitsMakesTheDuetUnsolvable() {
-    assertNotNull(solve(prepare(6)));
-    assertNull(solve(prepare(6, List.of(route("LLLU..D"), programs(6).get(1)))));
+    assertNotNull(solve(prepare(9)));
+    assertNull(solve(prepare(9, List.of(route("LLLU..D"), programs(9).get(1)))));
   }
 
   @Test
   void delayingTheSecondGauntletEchoDestroysTheOverlapWindow() {
-    assertNotNull(solve(prepare(8)));
-    assertNull(solve(prepare(8, List.of(programs(8).get(0), route("..........RRRR..L")))));
+    assertNotNull(solve(prepare(11)));
+    assertNull(solve(prepare(11, List.of(programs(11).get(0), route("..........RRRR..L")))));
   }
 
   @Test
   void releaseDoorIsTheInverseOfOccupancy() {
-    var w = prepare(4);
+    var w = prepare(7);
     assertTrue(w.doorOpen('a'));
     for (int i = 0; i < 4; i++) w.waitTurn();
     assertTrue(w.gateOpen());
@@ -183,7 +184,7 @@ class TimingPuzzleTest {
 
   @Test
   void alternatingEchoActuallyReturnsToTheFirstPlate() {
-    var w = prepare(5);
+    var w = prepare(8);
     for (int i = 0; i < 3; i++) w.waitTurn();
     assertTrue(w.occupied(w.room().plate("A")));
     assertFalse(w.doorOpen('a'));
@@ -209,7 +210,7 @@ class TimingPuzzleTest {
 
   @Test
   void mementosRestoreEveryTimedDoorAndReplayPhase() {
-    var w = prepare(8);
+    var w = prepare(11);
     for (int i = 0; i < 11; i++) w.waitTurn();
     var before = w.state();
     var snapshot = w.capture("overlap");
@@ -223,16 +224,16 @@ class TimingPuzzleTest {
 
   @Test
   void timedCampaignHasDistinctLayoutsWithVaryingEchoBudgets() {
-    assertEquals(8, PuzzleRoom.count());
+    assertEquals(11, PuzzleRoom.count());
     Set<List<String>> layouts = new HashSet<>();
     Set<Integer> budgets = new HashSet<>();
-    for (int level = 1; level <= 8; level++) {
+    for (int level = 1; level <= 11; level++) {
       PuzzleRoom room = PuzzleRoom.of(level);
       assertTrue(layouts.add(room.tiles()));
       if (level > 3) {
         budgets.add(room.maxEchoes());
         assertTrue(room.timingPuzzle());
-        assertFalse(room.doors().isEmpty());
+        if (level >= 7) assertFalse(room.doors().isEmpty());
         assertTrue(room.exitPlates().isEmpty());
       }
       for (var door : room.doors().entrySet()) {
