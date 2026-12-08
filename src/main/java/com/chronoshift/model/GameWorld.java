@@ -160,6 +160,16 @@ public final class GameWorld {
     return 0;
   }
 
+  /**
+   * True when an echo has finished its recording and is looking at this tile. It will never move
+   * again, so the tile stays watched until the player undoes, restarts or re-records.
+   */
+  public boolean watchesForever(int echoId, Position tile) {
+    for (Echo echo : state.echoes())
+      if (echo.id() == echoId) return echo.finished() && sightLine(echo).contains(tile);
+    return false;
+  }
+
   /** Rift chambers give a small move budget. */
   public int movesLeft() {
     int limit = room().moveLimit();

@@ -48,6 +48,9 @@ public final class GameView {
   private final Progress progress = Progress.forCurrentUser();
   private final Random random = new Random();
   private GameSnapshot pendingReturn;
+  private Position caughtAt;
+  // Shown until the player undoes or restarts: the way ahead is permanently watched.
+  private String blockedHint = "";
   private boolean warning, hintUsed, autoplay, scripted;
   private double paradoxFx, riftAdvance, riftCollapse, nextAutoplay, toastTime;
   private String toast = "";
@@ -355,6 +358,7 @@ public final class GameView {
     autoplay = false;
     held.clear();
     watcher = world.seenBy();
+    caughtAt = world.state().player();
     message = result;
     // MEMENTO DEMO: the paradox turn was never recorded, so current() is one turn earlier.
     pendingReturn = timeline.current();
@@ -392,6 +396,12 @@ public final class GameView {
     rift.exit(world);
     message = "Timeline repaired. You are back one turn before you were seen.";
     showToast("TIMELINE REPAIRED: back one turn before the paradox.", 4);
+    if (caughtAt != null && world.watchesForever(watcher, caughtAt)) {
+      blockedHint =
+          "Echo 0" + watcher + " has finished its route and will watch that tile forever."
+              + " Press R to restart and re-record it (bump a wall so it looks away), or Z to undo.";
+      message = blockedHint;
+    }
     flash = 1;
     resetActorAnimation();
     beep(720);
@@ -477,6 +487,7 @@ public final class GameView {
 
   private void rewind(boolean redo) {
     if (redo ? tl().redo(world) : tl().undo(world)) {
+      blockedHint = "";
       resetActorAnimation();
       flash = 1;
       message =
@@ -489,6 +500,7 @@ public final class GameView {
 
   private void seek(int index) {
     if (tl().seek(world, index)) {
+      blockedHint = "";
       resetActorAnimation();
       flash = 1;
       message = "Restored move " + world.state().moves() + ": all actors and recordings restored.";
@@ -496,6 +508,7 @@ public final class GameView {
   }
 
   private void restart() {
+    blockedHint = "";
     world.reset(world.state().room());
     tl().begin(world);
     autoplay = false;
@@ -568,8 +581,22 @@ public final class GameView {
     } else if (world.state().complete() && !rift.active()) victory();
     else {
       gameplayHud();
+      blockedBanner();
       toastBanner();
     }
+  }
+
+  /** A persistent warning when the route ahead can never be passed with these recordings. */
+  private void blockedBanner() {
+    if (blockedHint.isEmpty() || rift.active()) return;
+    double w = 1040, x = W / 2 - w / 2, y = 104;
+    g.setFill(Color.web("#1d0a14", .94));
+    g.fillRoundRect(x, y, w, 64, 10, 10);
+    g.setStroke(SIGHT.deriveColor(0, 1, 1, .6 + .4 * Math.abs(Math.sin(seconds * 3))));
+    g.setLineWidth(2);
+    g.strokeRoundRect(x, y, w, 64, 10, 10);
+    text("WAY BLOCKED", x + 22, y + 26, 12, SIGHT, true);
+    wrap(blockedHint, x + 22, y + 47, w - 44, 14, WHITE, 18);
   }
 
   // === PARADOX VISUALS ===
@@ -1173,6 +1200,7 @@ public final class GameView {
   }
 
   public void selectRoom(int number) {
+    blockedHint = "";
     rift.abandon();
     paradoxFx = riftAdvance = riftCollapse = 0;
     pendingReturn = null;

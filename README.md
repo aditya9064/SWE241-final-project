@@ -96,7 +96,7 @@ After you clear chamber 3, a warning screen announces the **Paradox Sector**. Fr
 
 ![Paradox](docs/paradox-tear.png)
 
-A paradox pulls you into the **Paradox Rift**: two random chambers from a pool of five. Controls are **mirrored** (left moves right, up moves down) and each chamber has a small move budget. If you run out, that Rift chamber resets. Clear both and the timeline repairs itself: you return to the main chamber **one turn before you were seen**, with every echo and recording as it was. Getting caught costs no stars. **Enter the Rift** in the M menu, or in the chamber chooser, opens it on purpose for a demo.
+A paradox pulls you into the **Paradox Rift**: two random chambers from a pool of five. Controls are **mirrored** (left moves right, up moves down) and each chamber has a small move budget. If you run out, that Rift chamber resets. Clear both and the timeline repairs itself: you return to the main chamber **one turn before you were seen**, with every echo and recording as it was. Getting caught costs no stars. If the echo that caught you has finished its route, it will watch that tile forever. A **WAY BLOCKED** banner then tells you to press **R** and re-record it (for example with a wall bump), or **Z** to undo. **Enter the Rift** in the M menu, or in the chamber chooser, opens it on purpose for a demo.
 
 ![The Paradox Rift](docs/paradox-rift.png)
 
@@ -206,7 +206,7 @@ flowchart LR
 mvn test
 ```
 
-The suite has **54 tests**. They cover exact replay steps, waits, idle behavior, final-tile holding, momentary doors, echo limits, shared tiles, simultaneous resolution, full-state undo/redo, branching, anchors, immutable recordings, winning routes through every room, and exhaustive solo reachability. For the five timing chambers (7–11), tests prove that parking echoes on their first plates cannot solve them, that starting only after every recording finishes misses the necessary windows, and that incorrect synchronization fails in chambers 9 and 11.
+The suite has **55 tests**. They cover exact replay steps, waits, idle behavior, final-tile holding, momentary doors, echo limits, shared tiles, simultaneous resolution, full-state undo/redo, branching, anchors, immutable recordings, winning routes through every room, and exhaustive solo reachability. For the five timing chambers (7–11), tests prove that parking echoes on their first plates cannot solve them, that starting only after every recording finishes misses the necessary windows, and that incorrect synchronization fails in chambers 9 and 11.
 
 Paradox tests check that:
 

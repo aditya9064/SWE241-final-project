@@ -299,6 +299,22 @@ class ParadoxTest {
   }
 
   @Test
+  void aParkedWatcherIsReportedAsWatchingForever() {
+    // No bump: after the Rift returns you one turn early, echo 1 still guards (6,1) forever.
+    var trapped = recorded(4, true, "RRRRRU");
+    play(trapped, "UUUUURRRR");
+    assertTrue(trapped.watchesForever(1, new Position(6, 1)));
+    // With the bump, the same tile is safe.
+    var safe = recorded(4, true, "RRRRRUL");
+    play(safe, "UUUUURRRR");
+    assertFalse(safe.watchesForever(1, new Position(6, 1)));
+    // An echo that is still replaying will move on, so it is not reported.
+    var moving = recorded(4, true, "RRRRRU");
+    play(moving, "UUU");
+    assertFalse(moving.watchesForever(1, new Position(6, 1)));
+  }
+
+  @Test
   void paradoxFlagIsPartOfTheMemento() {
     var w = recorded(4, true, "RRRRRU");
     play(w, "UUUUURRRRR");
