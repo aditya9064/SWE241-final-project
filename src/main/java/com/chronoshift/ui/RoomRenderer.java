@@ -47,6 +47,7 @@ final class RoomRenderer {
     PuzzleRoom room = world.room();
     boolean vault =
         room.theme() == PuzzleRoom.Theme.VAULT
+            || room.theme() == PuzzleRoom.Theme.RIFT
             || room.theme() == PuzzleRoom.Theme.INTERFERENCE
             || room.theme() == PuzzleRoom.Theme.SINGULARITY;
     Color accent = Color.web(room.accent());
@@ -139,7 +140,7 @@ final class RoomRenderer {
       asset(g, 8, (left + right - size) / 2, (top + bottom - size) / 2, size, size);
       g.restore();
     }
-    portal(g, room, room.gate(), world.gateOpen(), true);
+    if (room.gate() != null) portal(g, room, room.gate(), world.gateOpen(), true);
     portal(g, room, room.exit(), world.exitOpen(), false);
     // Ambient glow is cosmetic. It never advances an actor or alters a door.
     g.setGlobalAlpha(.08 + .025 * Math.sin(time * 1.3));

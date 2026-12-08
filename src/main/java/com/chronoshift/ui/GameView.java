@@ -31,7 +31,9 @@ public final class GameView {
       WHITE = Color.web("#e7f3f7"),
       MUTED = Color.web("#7897aa"),
       GOLD = Color.web("#ffdc80"),
-      RED = Color.web("#ff6c88");
+      RED = Color.web("#ff6c88"),
+      PARADOX = Color.web("#ff4fd8"),
+      SIGHT = Color.web("#ff5a4f");
   private final Canvas canvas = new Canvas(W, H);
   private final GraphicsContext g = canvas.getGraphicsContext2D();
   private final Stage stage;
@@ -40,6 +42,16 @@ public final class GameView {
   private final RoomRenderer roomRenderer = new RoomRenderer();
   private final GameWorld world = new GameWorld(1);
   private final TimelineManager timeline = new TimelineManager();
+  // Paradox Rift: a second caretaker holds the main chamber's Memento while the player escapes.
+  private final ParadoxRift rift = new ParadoxRift();
+  private final TimelineManager riftTimeline = new TimelineManager();
+  private final Progress progress = Progress.forCurrentUser();
+  private final Random random = new Random();
+  private GameSnapshot pendingReturn;
+  private boolean warning, hintUsed, autoplay, scripted;
+  private double paradoxFx, riftAdvance, riftCollapse, nextAutoplay, toastTime;
+  private String toast = "";
+  private int watcher, lastStars;
   private final Set<KeyCode> held = new HashSet<>();
   private final List<Hit> hits = new ArrayList<>();
   private boolean paused, choosingRoom, sound = true;
@@ -83,7 +95,7 @@ public final class GameView {
         .focusedProperty()
         .addListener(
             (o, a, b) -> {
-              if (!b) {
+              if (!b && !scripted) {
                 held.clear();
                 paused = true;
               }
@@ -118,7 +130,8 @@ public final class GameView {
         lastTime = now;
         if (!paused && !choosingRoom) {
           seconds += dt;
-          if (seconds - lastMove > .15) {
+          tickTimers(dt);
+          if (!busy() && seconds - lastMove > .15) {
             int dx = 0, dy = 0;
             if (held.contains(KeyCode.W) || held.contains(KeyCode.UP)) dy = -1;
             else if (held.contains(KeyCode.S) || held.contains(KeyCode.DOWN)) dy = 1;
@@ -146,6 +159,48 @@ public final class GameView {
         render();
       }
     }.start();
+  }
+
+  /** Paradox animation, Rift transitions and watch-solution playback run on the frame clock. */
+  private void tickTimers(double dt) {
+    toastTime = Math.max(0, toastTime - dt);
+    if (paradoxFx > 0 && (paradoxFx -= dt) <= 0) {
+      paradoxFx = 0;
+      enterRift(pendingReturn);
+      pendingReturn = null;
+    }
+    if (riftAdvance > 0 && (riftAdvance -= dt) <= 0) {
+      riftAdvance = 0;
+      if (rift.next()) startRiftChamber();
+      else exitRift();
+    }
+    if (riftCollapse > 0 && (riftCollapse -= dt) <= 0) {
+      riftCollapse = 0;
+      restart();
+      showToast("The Rift chamber resets. Try again.", 2.5);
+    }
+    if (autoplay && !busy() && seconds >= nextAutoplay) {
+      char key = Solutions.nextKey(world);
+      if (key == 0) autoplay = false;
+      else {
+        pressScripted(key);
+        nextAutoplay = seconds + .28;
+      }
+    }
+  }
+
+  /** True while the game is showing an effect and should ignore gameplay keys. */
+  private boolean busy() {
+    return warning || paradoxFx > 0 || riftAdvance > 0 || riftCollapse > 0;
+  }
+
+  private TimelineManager tl() {
+    return rift.active() ? riftTimeline : timeline;
+  }
+
+  private void showToast(String text, double time) {
+    toast = text;
+    toastTime = time;
   }
 
   private void keyPress(KeyCode k) {
@@ -194,10 +249,22 @@ public final class GameView {
             case DIGIT6 -> 6;
             case DIGIT7 -> 7;
             case DIGIT8 -> 8;
+            case DIGIT9 -> 9;
+            case DIGIT0 -> 10;
+            case MINUS -> 11;
             default -> 0;
           };
       if (selected > 0 && selected <= PuzzleRoom.count()) selectRoom(selected);
       return;
+    }
+    if (warning) {
+      if (k == KeyCode.ENTER || k == KeyCode.SPACE) dismissWarning();
+      return;
+    }
+    if (busy()) return;
+    if (autoplay && k != KeyCode.P) {
+      autoplay = false;
+      showToast("Solution playback stopped. You are in control.", 2.5);
     }
     if (paused) {
       switch (k) {
@@ -236,24 +303,140 @@ public final class GameView {
       case V -> restore();
       case R -> restart();
       case ENTER -> {
-        if (world.state().complete()) nextRoom();
+        if (world.state().complete() && !rift.active()) nextRoom();
       }
+      case SLASH -> hint();
+      case P -> watchSolution();
       default -> {}
     }
   }
 
+  /** Plays one key of a verified script exactly as if the player pressed it. */
+  private void pressScripted(char key) {
+    switch (key) {
+      case 'U' -> act(world.move(0, -1));
+      case 'D' -> act(world.move(0, 1));
+      case 'L' -> act(world.move(-1, 0));
+      case 'R' -> act(world.move(1, 0));
+      case '.' -> act(world.waitTurn());
+      case 'E' -> createEcho();
+      default -> {}
+    }
+  }
+
+  private void hint() {
+    char key = Solutions.nextKey(world);
+    if (world.state().complete()) return;
+    if (key == 0) {
+      showToast("You have left the verified route. Press Z to undo or R to restart, then ? again.", 4);
+      return;
+    }
+    if (!hintUsed && !rift.active()) message = "Hint used: this chamber is capped at one star.";
+    hintUsed = true;
+    showToast("HINT: press " + Solutions.describe(key), 3.5);
+  }
+
+  private void watchSolution() {
+    if (autoplay) {
+      autoplay = false;
+      showToast("Solution playback stopped.", 2);
+      return;
+    }
+    restart();
+    hintUsed = true;
+    autoplay = true;
+    nextAutoplay = seconds + .6;
+    showToast("Watching the verified solution. Press any key to take over.", 3);
+  }
+
+  // === PARADOX RIFT FLOW ===
+  /** An echo saw the player. Keep the Memento from just before that turn, then glitch out. */
+  private void paradox(String result) {
+    autoplay = false;
+    held.clear();
+    watcher = world.seenBy();
+    message = result;
+    // MEMENTO DEMO: the paradox turn was never recorded, so current() is one turn earlier.
+    pendingReturn = timeline.current();
+    paradoxFx = 1.8;
+    beep(140);
+    requestCapture();
+  }
+
+  private void enterRift(GameSnapshot returnPoint) {
+    if (returnPoint == null || rift.active()) return;
+    rift.enter(returnPoint, random);
+    startRiftChamber();
+    showToast("PARADOX RIFT: clear " + ParadoxRift.LENGTH + " chambers to repair the timeline.", 4);
+  }
+
+  /** Demo button: open the Rift on purpose from wherever the player is. */
+  private void enterRiftOnPurpose() {
+    if (rift.active()) return;
+    paused = false;
+    choosingRoom = false;
+    warning = false;
+    enterRift(timeline.current());
+  }
+
+  private void startRiftChamber() {
+    world.reset(rift.chamber());
+    riftTimeline.begin(world);
+    message = world.room().briefing();
+    flash = 1;
+    resetActorAnimation();
+    beep(260);
+  }
+
+  private void exitRift() {
+    rift.exit(world);
+    message = "Timeline repaired. You are back one turn before you were seen.";
+    showToast("TIMELINE REPAIRED: back one turn before the paradox.", 4);
+    flash = 1;
+    resetActorAnimation();
+    beep(720);
+  }
+
+  private void dismissWarning() {
+    warning = false;
+    held.clear();
+    message = world.room().briefing();
+    requestCapture();
+  }
+  // === END PARADOX RIFT FLOW ===
+
   private void act(String result) {
     if (result == null) return;
-    timeline.record(world, result);
+    if (world.state().paradox()) {
+      paradox(result);
+      return;
+    }
+    tl().record(world, result);
     if (!result.equals("Moved")) {
       message = result;
       if (!result.startsWith("Blocked") && !result.startsWith("Waited")) beep(600);
     }
-    if (world.state().complete())
+    if (rift.active()) {
+      if (world.state().complete()) {
+        autoplay = false;
+        riftAdvance = 1.1;
+        showToast("RIFT CHAMBER " + rift.step() + " / " + ParadoxRift.LENGTH + " CLEARED", 2);
+        beep(880);
+      } else if (world.outOfMoves()) {
+        autoplay = false;
+        riftCollapse = 1.3;
+        showToast("OUT OF MOVES: the Rift collapses.", 2);
+        beep(200);
+      }
+    } else if (world.state().complete()) {
+      lastStars =
+          progress.recordSolve(
+              world.state().room(), world.state().moves(), world.state().echoes().size(), hintUsed);
       message =
           world.state().room() == PuzzleRoom.count()
               ? "The loop is broken. Final timing sequence solved."
               : "Chamber restored. The next echo is waiting.";
+    }
     requestCapture();
   }
 
@@ -263,6 +446,7 @@ public final class GameView {
       return;
     }
     act(world.createEcho());
+    if (world.state().paradox()) return;
     resetActorAnimation();
     flash = 1;
     held.removeIf(k -> k != KeyCode.E);
@@ -277,13 +461,13 @@ public final class GameView {
   }
 
   private void save() {
-    timeline.saveCheckpoint(world);
+    tl().saveCheckpoint(world);
     message = "Anchor saved. V restores every actor, recording and playback cursor.";
     beep(850);
   }
 
   private void restore() {
-    if (timeline.restoreCheckpoint(world)) {
+    if (tl().restoreCheckpoint(world)) {
       resetActorAnimation();
       flash = 1;
       message = "Anchor restored, including every echo and its replay progress.";
@@ -292,7 +476,7 @@ public final class GameView {
   }
 
   private void rewind(boolean redo) {
-    if (redo ? timeline.redo(world) : timeline.undo(world)) {
+    if (redo ? tl().redo(world) : tl().undo(world)) {
       resetActorAnimation();
       flash = 1;
       message =
@@ -304,7 +488,7 @@ public final class GameView {
   }
 
   private void seek(int index) {
-    if (timeline.seek(world, index)) {
+    if (tl().seek(world, index)) {
       resetActorAnimation();
       flash = 1;
       message = "Restored move " + world.state().moves() + ": all actors and recordings restored.";
@@ -313,7 +497,8 @@ public final class GameView {
 
   private void restart() {
     world.reset(world.state().room());
-    timeline.begin(world);
+    tl().begin(world);
+    autoplay = false;
     held.clear();
     paused = false;
     message = "Chamber restarted. A new timeline begins.";
@@ -323,13 +508,7 @@ public final class GameView {
   }
 
   private void nextRoom() {
-    if (world.state().room() == PuzzleRoom.count()) {
-      world.reset(1);
-      seconds = 0;
-    } else world.reset(world.state().room() + 1);
-    timeline.begin(world);
-    message = world.room().briefing();
-    resetActorAnimation();
+    selectRoom(world.state().room() == PuzzleRoom.count() ? 1 : world.state().room() + 1);
   }
 
   private void beep(int frequency) {
@@ -374,40 +553,236 @@ public final class GameView {
     g.setFill(Color.web("#041421"));
     g.fillRect(0, 0, W, H);
     chamber();
+    if (world.room().rift()) riftGlitch();
     if (choosingRoom) {
       hits.clear();
       levelChooser();
     } else if (paused) {
       hits.clear();
       menu();
-    } else if (world.state().complete()) victory();
-    else gameplayHud();
+    } else if (warning) {
+      hits.clear();
+      paradoxWarning();
+    } else if (paradoxFx > 0) {
+      paradoxScreen();
+    } else if (world.state().complete() && !rift.active()) victory();
+    else {
+      gameplayHud();
+      toastBanner();
+    }
   }
+
+  // === PARADOX VISUALS ===
+  /** Tile rectangle used by the modular renderer: [left, top, width, height]. */
+  private double[] tileRect(Position p) {
+    PuzzleRoom r = world.room();
+    double cw = r.cellWidth(), ch = r.cellHeight();
+    return new double[] {r.pixelX(p) - cw / 2, r.pixelY(p) - ch * .66, cw, ch};
+  }
+
+  /** Each echo's line of sight, drawn on the floor so the player can plan around it. */
+  private void sightBeams() {
+    if (!world.visionActive()) return;
+    double pulse = .5 + .5 * Math.sin(seconds * 4);
+    for (Echo echo : world.state().echoes()) {
+      List<Position> line = world.sightLine(echo);
+      for (int i = 0; i < line.size(); i++) {
+        double[] t = tileRect(line.get(i));
+        boolean caught = world.state().paradox() && line.get(i).equals(world.state().player());
+        double fade = 1 - i * .22;
+        g.setFill(SIGHT.deriveColor(0, 1, 1, (caught ? .6 : .2 + .1 * pulse) * fade));
+        g.fillRect(t[0] + 3, t[1] + 3, t[2] - 6, t[3] - 6);
+        g.setStroke(SIGHT.deriveColor(0, 1, 1, .55 * fade));
+        g.setLineWidth(1.2);
+        g.strokeRect(t[0] + 3, t[1] + 3, t[2] - 6, t[3] - 6);
+      }
+      // A small arrow at the echo's feet shows which way it is looking.
+      double[] at = tileRect(echo.position());
+      double cx = at[0] + at[2] / 2, cy = at[1] + at[3] / 2, r = Math.min(at[2], at[3]) * .42;
+      double dx = 0, dy = 0;
+      switch (echo.look()) {
+        case UP -> dy = -1;
+        case DOWN -> dy = 1;
+        case LEFT -> dx = -1;
+        default -> dx = 1;
+      }
+      double tipX = cx + dx * r, tipY = cy + dy * r, baseX = cx + dx * r * .45, baseY = cy + dy * r * .45;
+      g.setFill(SIGHT.deriveColor(0, 1, 1, .85));
+      g.fillPolygon(
+          new double[] {tipX, baseX - dy * r * .3, baseX + dy * r * .3},
+          new double[] {tipY, baseY - dx * r * .3, baseY + dx * r * .3},
+          3);
+    }
+  }
+
+  /** Scan lines and colour bands so the Rift always looks unstable. */
+  private void riftGlitch() {
+    Random noise = new Random((long) (seconds * 12));
+    g.setFill(Color.web("#ff4fd8", .05));
+    g.fillRect(0, 0, W, H);
+    g.setStroke(Color.web("#000000", .18));
+    g.setLineWidth(1);
+    for (double y = 0; y < H; y += 4) g.strokeLine(0, y, W, y);
+    for (int i = 0; i < 5; i++) {
+      double y = noise.nextDouble() * H, h = 2 + noise.nextDouble() * 10;
+      g.setFill((i % 2 == 0 ? PARADOX : CYAN).deriveColor(0, 1, 1, .08 + noise.nextDouble() * .08));
+      g.fillRect(0, y, W, h);
+    }
+  }
+
+  /** The moment an echo sees you: a full-screen tear before the Rift opens. */
+  private void paradoxScreen() {
+    double t = 1 - paradoxFx / 1.8;
+    Random noise = new Random((long) (seconds * 30));
+    g.setFill(Color.web("#12000e", Math.min(.8, t * 1.4)));
+    g.fillRect(0, 0, W, H);
+    for (int i = 0; i < 26; i++) {
+      double y = noise.nextDouble() * H, h = 3 + noise.nextDouble() * 26;
+      double shift = (noise.nextDouble() - .5) * 120;
+      g.setFill((noise.nextBoolean() ? PARADOX : SIGHT).deriveColor(0, 1, 1, .12 + noise.nextDouble() * .25));
+      g.fillRect(shift, y, W, h);
+    }
+    double jitter = (noise.nextDouble() - .5) * 10;
+    center("P A R A D O X", W / 2 - 4 + jitter, H / 2 - 20, 86, CYAN.deriveColor(0, 1, 1, .6), true);
+    center("P A R A D O X", W / 2 + 4 - jitter, H / 2 - 20, 86, PARADOX.deriveColor(0, 1, 1, .7), true);
+    center("P A R A D O X", W / 2, H / 2 - 20, 86, WHITE, true);
+    center(
+        "Echo 0" + Math.max(1, watcher) + " saw you. The timeline is tearing apart.",
+        W / 2,
+        H / 2 + 40,
+        20,
+        Color.web("#ffd0f4"),
+        true);
+    center("Falling into the Paradox Rift...", W / 2, H / 2 + 76, 15, MUTED, false);
+  }
+
+  /** Shown once before chamber 4: the rules change from here on. */
+  private void paradoxWarning() {
+    Random noise = new Random((long) (seconds * 8));
+    g.setFill(Color.web("#0c0210", .94));
+    g.fillRect(0, 0, W, H);
+    for (int i = 0; i < 10; i++) {
+      double y = noise.nextDouble() * H;
+      g.setFill(PARADOX.deriveColor(0, 1, 1, .05 + noise.nextDouble() * .06));
+      g.fillRect(0, y, W, 2 + noise.nextDouble() * 12);
+    }
+    double blink = .55 + .45 * Math.abs(Math.sin(seconds * 3));
+    g.setStroke(PARADOX.deriveColor(0, 1, 1, blink));
+    g.setLineWidth(3);
+    g.strokeRoundRect(W / 2 - 520, 150, 1040, 660, 14, 14);
+    center("W A R N I N G", W / 2, 222, 16, PARADOX.deriveColor(0, 1, 1, blink), true);
+    center("ENTERING THE PARADOX SECTOR", W / 2, 290, 46, WHITE, true);
+    center(
+        "From here on, your echoes can see you.", W / 2, 345, 22, Color.web("#ffd0f4"), false);
+
+    // A tiny diagram: an echo, three watched tiles and the player standing in them.
+    double cell = 92, x0 = W / 2 - cell * 2, y0 = 420;
+    for (int i = 0; i < 4; i++) {
+      g.setFill(i == 0 ? Color.web("#0b2a33") : SIGHT.deriveColor(0, 1, 1, .22));
+      g.fillRect(x0 + i * cell + 4, y0, cell - 8, cell - 8);
+      g.setStroke(i == 0 ? CYAN.deriveColor(0, 1, 1, .5) : SIGHT.deriveColor(0, 1, 1, .7));
+      g.setLineWidth(1.5);
+      g.strokeRect(x0 + i * cell + 4, y0, cell - 8, cell - 8);
+    }
+    double ph = 76, pw = ph * player.getWidth() / player.getHeight();
+    g.setGlobalAlpha(.6);
+    var glow = new DropShadow(13, CYAN);
+    glow.setInput(new ColorAdjust(0, -.85, .35, .1));
+    g.setEffect(glow);
+    g.drawImage(player, x0 + cell / 2 - pw / 2, y0 + 4, pw, ph);
+    g.setEffect(null);
+    g.setGlobalAlpha(1);
+    g.drawImage(player, x0 + cell * 2.5 - pw / 2, y0 + 4, pw, ph);
+    center("ECHO", x0 + cell / 2, y0 + cell + 14, 11, CYAN, true);
+    center("SEES 3 TILES AHEAD", x0 + cell * 2.5, y0 + cell + 14, 11, SIGHT, true);
+
+    String[] rules = {
+      "If your past self sees you, you cause a PARADOX.",
+      "A paradox pulls you into the Rift: clear " + ParadoxRift.LENGTH
+          + " short chambers with mirrored controls to get back.",
+      "Walls and closed doors block sight. Bumping into a wall turns your echo to face it."
+    };
+    for (int i = 0; i < rules.length; i++)
+      center(rules[i], W / 2, 600 + i * 34, 17, i == 0 ? WHITE : Color.web("#c9b6d6"), i == 0);
+    button("ENTER THE PARADOX SECTOR  ↵", W / 2 - 200, 718, 400, 56, this::dismissWarning, true);
+  }
+
+  private void toastBanner() {
+    if (toastTime <= 0 || toast.isEmpty()) return;
+    double alpha = Math.min(1, toastTime * 2);
+    Text measure = new Text(toast);
+    measure.setFont(Font.font("Avenir Next", FontWeight.BOLD, 17));
+    double w = measure.getLayoutBounds().getWidth() + 60;
+    g.setFill(Color.web("#03131e", .92 * alpha));
+    g.fillRoundRect(W / 2 - w / 2, H - 98, w, 50, 10, 10);
+    Color edge = toast.startsWith("HINT") ? GOLD : rift.active() || toast.startsWith("PARADOX") ? PARADOX : CYAN;
+    g.setStroke(edge.deriveColor(0, 1, 1, alpha));
+    g.setLineWidth(1.5);
+    g.strokeRoundRect(W / 2 - w / 2, H - 98, w, 50, 10, 10);
+    center(toast, W / 2, H - 67, 17, WHITE.deriveColor(0, 1, 1, alpha), true);
+  }
+
+  /** Five-point star, filled when earned. */
+  private void star(double cx, double cy, double r, boolean filled) {
+    double[] xs = new double[10], ys = new double[10];
+    for (int i = 0; i < 10; i++) {
+      double radius = i % 2 == 0 ? r : r * .45, angle = -Math.PI / 2 + i * Math.PI / 5;
+      xs[i] = cx + Math.cos(angle) * radius;
+      ys[i] = cy + Math.sin(angle) * radius;
+    }
+    if (filled) {
+      g.setFill(GOLD);
+      g.fillPolygon(xs, ys, 10);
+    }
+    g.setStroke(filled ? Color.web("#c99a3a") : Color.web("#4a6575"));
+    g.setLineWidth(1.4);
+    g.strokePolygon(xs, ys, 10);
+  }
+
+  private void stars(double cx, double cy, double r, int count) {
+    for (int i = 0; i < 3; i++) star(cx + (i - 1) * r * 2.5, cy, r, i < count);
+  }
+  // === END PARADOX VISUALS ===
 
   private void gameplayHud() {
     var s = world.state();
-    g.setFill(Color.web("#03131e", .92));
+    boolean inRift = rift.active();
+    g.setFill(Color.web(inRift ? "#1a0418" : "#03131e", .92));
     g.fillRoundRect(18, 18, W - 36, 66, 9, 9);
-    g.setStroke(Color.web("#31505f", .8));
+    g.setStroke(inRift ? PARADOX.deriveColor(0, 1, 1, .7) : Color.web("#31505f", .8));
     g.setLineWidth(1);
     g.strokeRoundRect(18, 18, W - 36, 66, 9, 9);
-    text(
-        "LEVEL " + String.format("%02d / %02d", s.room(), PuzzleRoom.count()),
-        36,
-        42,
-        10,
-        CYAN,
-        true);
+    if (inRift)
+      text("PARADOX RIFT  " + rift.step() + " / " + ParadoxRift.LENGTH, 36, 42, 10, PARADOX, true);
+    else {
+      text(
+          "LEVEL " + String.format("%02d / %02d", s.room(), PuzzleRoom.count()),
+          36,
+          42,
+          10,
+          CYAN,
+          true);
+      if (world.room().vision()) text("PARADOX SECTOR", 150, 42, 10, PARADOX, true);
+    }
     text(world.room().title(), 36, 67, 19, WHITE, true);
-    hudValue("ECHOES", s.echoes().size() + " / " + world.room().maxEchoes(), 480, CYAN);
-    hudValue("TURN", Integer.toString(s.turn()), 630, WHITE);
-    hudValue("MOVES", Integer.toString(s.moves()), 745, WHITE);
-    hudValue("RECORDING", s.recording().size() + " steps", 860, WHITE);
-    hudValue(
-        "ACCESS",
-        s.accessGranted() ? "Granted" : s.hasKey() ? "Key collected" : "Find the key",
-        1050,
-        s.accessGranted() ? CYAN : s.hasKey() ? GOLD : MUTED);
+    if (inRift) {
+      int left = world.movesLeft();
+      hudValue("MOVES LEFT", Integer.toString(left), 480, left <= 3 ? RED : PARADOX);
+      hudValue("CONTROLS", "MIRRORED", 640, PARADOX);
+      if (world.room().maxEchoes() > 0)
+        hudValue("ECHOES", s.echoes().size() + " / " + world.room().maxEchoes(), 820, CYAN);
+      hudValue("GOAL", "Reach the exit", 960, WHITE);
+    } else {
+      hudValue("ECHOES", s.echoes().size() + " / " + world.room().maxEchoes(), 480, CYAN);
+      hudValue("TURN", Integer.toString(s.turn()), 610, WHITE);
+      hudValue("MOVES", s.moves() + "  (par " + Solutions.par(s.room()) + ")", 700, WHITE);
+      hudValue("RECORDING", s.recording().size() + " steps", 880, WHITE);
+      hudValue(
+          "ACCESS",
+          s.accessGranted() ? "Granted" : s.hasKey() ? "Key collected" : "Find the key",
+          1040,
+          s.accessGranted() ? CYAN : s.hasKey() ? GOLD : MUTED);
+    }
     button(
         "M  MENU",
         W - 144,
@@ -440,7 +815,8 @@ public final class GameView {
     if (world.room().plateName(world.room().start()).isEmpty()) {
       pad(world.room().start(), Color.web("#7d9ba9"), false, "S");
     }
-    if (!world.state().keyCollected()) {
+    sightBeams();
+    if (world.room().key() != null && !world.state().keyCollected()) {
       double size =
           world.room().legacyArtwork()
               ? 60
@@ -690,6 +1066,31 @@ public final class GameView {
           stage.setFullScreen(!stage.isFullScreen());
         },
         false);
+    button(
+        "HINT   ?",
+        100,
+        530,
+        150,
+        46,
+        () -> {
+          resume();
+          hint();
+        },
+        false);
+    button(
+        "WATCH SOLUTION   P",
+        260,
+        530,
+        150,
+        46,
+        () -> {
+          resume();
+          watchSolution();
+        },
+        false);
+    if (!rift.active())
+      button("ENTER THE RIFT", 100, 590, 310, 46, this::enterRiftOnPurpose, false);
+    else text("YOU ARE INSIDE THE PARADOX RIFT", 100, 618, 12, PARADOX, true);
 
     text("CONTROLS", 490, 199, 12, CYAN, true);
     String[][] controls = {
@@ -700,11 +1101,13 @@ public final class GameView {
       {"Y", "Redo entire turn"},
       {"C / V", "Save / restore anchor"},
       {"M / ESC", "Open / close menu"},
-      {"L / F", "Chambers / fullscreen"}
+      {"L / F", "Chambers / fullscreen"},
+      {"?", "Hint: next key (max 1 star)"},
+      {"P", "Watch the solution"}
     };
     for (int i = 0; i < controls.length; i++) {
-      text(controls[i][0], 490, 242 + i * 31, 12, WHITE, true);
-      text(controls[i][1], 665, 242 + i * 31, 13, MUTED, false);
+      text(controls[i][0], 490, 240 + i * 26, 12, WHITE, true);
+      text(controls[i][1], 665, 240 + i * 26, 13, MUTED, false);
     }
     button("UNDO   Z", 490, 506, 190, 42, () -> rewind(false), false);
     button("REDO   Y", 695, 506, 190, 42, () -> rewind(true), false);
@@ -722,11 +1125,13 @@ public final class GameView {
 
     var s = world.state();
     text(
-        "CHAMBER " + String.format("%02d / %02d", s.room(), PuzzleRoom.count()),
+        rift.active()
+            ? "PARADOX RIFT " + rift.step() + " / " + ParadoxRift.LENGTH
+            : "CHAMBER " + String.format("%02d / %02d", s.room(), PuzzleRoom.count()),
         960,
         199,
         12,
-        CYAN,
+        rift.active() ? PARADOX : CYAN,
         true);
     wrap(world.room().title(), 960, 242, 365, 26, WHITE, 34);
     wrap(world.room().briefing(), 960, 306, 365, 15, Color.web("#b4cdd9"), 25);
@@ -768,91 +1173,118 @@ public final class GameView {
   }
 
   public void selectRoom(int number) {
+    rift.abandon();
+    paradoxFx = riftAdvance = riftCollapse = 0;
+    pendingReturn = null;
+    autoplay = false;
+    hintUsed = false;
     world.reset(number);
     timeline.begin(world);
     held.clear();
     choosingRoom = false;
     paused = false;
     message = world.room().briefing();
+    // Entering chamber 4 always shows the Paradox Sector warning first.
+    warning = number == PuzzleRoom.PARADOX_START;
     resetActorAnimation();
   }
 
   private void levelChooser() {
     g.setFill(Color.web("#020c17", .97));
     g.fillRect(0, 0, W, H);
-    center("T E M P O R A L   A R C H I V E", W / 2, 122, 12, CYAN, true);
-    center("Choose a chamber.", W / 2, 178, 38, WHITE, true);
+    center("T E M P O R A L   A R C H I V E", W / 2, 62, 12, CYAN, true);
+    center("Choose a chamber.", W / 2, 108, 34, WHITE, true);
+    text("SECTOR 1  /  ECHOES", 92, 162, 12, CYAN, true);
+    text("PARADOX SECTOR  /  YOUR ECHOES CAN SEE YOU", 92, 428, 12, PARADOX, true);
     for (int i = 1; i <= PuzzleRoom.count(); i++) {
-      PuzzleRoom candidate = PuzzleRoom.of(i);
-      double x = 92 + ((i - 1) % 4) * 317, y = 225 + ((i - 1) / 4) * 285;
-      Color color = Color.web(candidate.accent());
-      g.setFill(Color.web("#0a2030"));
-      g.fillRoundRect(x, y, 294, 253, 8, 8);
-      g.setStroke(color.deriveColor(0, 1, 1, .6));
-      g.setLineWidth(1);
-      g.strokeRoundRect(x, y, 294, 253, 8, 8);
-      center(
-          String.format("%02d", i) + " / " + candidate.difficulty(),
-          x + 147,
-          y + 28,
-          10,
-          color,
-          true);
-      double step = Math.min(11, 90.0 / candidate.height()),
-          mx = x + 147 - candidate.width() * step / 2,
-          my = y + 48;
-      for (int row = 0; row < candidate.height(); row++)
-        for (int col = 0; col < candidate.width(); col++) {
-          Position p = new Position(col, row);
-          char tile = candidate.tile(p);
-          if (tile == ' ') continue;
-          g.setFill(
-              candidate.walkable(p) ? color.deriveColor(0, 1, .65, .65) : Color.web("#22364a"));
-          g.fillRect(mx + col * step, my + row * step, step - 1, step - 1);
-          if (!candidate.plateName(p).isEmpty()) {
-            g.setFill(CYAN);
-            g.fillRect(
-                mx + col * step + 2,
-                my + row * step + 2,
-                Math.max(2, step - 5),
-                Math.max(2, step - 5));
-          }
-          if (candidate.doors().containsKey(tile)) {
-            g.setFill(GOLD);
-            g.fillRect(mx + col * step + 1, my + row * step + 1, step - 3, step - 3);
-          }
-        }
-      center(candidate.title(), x + 147, y + 169, 18, WHITE, true);
-      center(
-          candidate.maxEchoes() + (candidate.maxEchoes() == 1 ? " echo" : " echoes"),
-          x + 147,
-          y + 190,
-          11,
-          MUTED,
-          false);
-      int selected = i;
-      button(
-          "PLAY CHAMBER " + String.format("%02d", i),
-          x + 27,
-          y + 205,
-          240,
-          33,
-          () -> selectRoom(selected),
-          true);
+      double x, y;
+      if (i <= 3) {
+        x = 92 + (i - 1) * 317;
+        y = 176;
+      } else {
+        x = 92 + ((i - 4) % 4) * 317;
+        y = 442 + ((i - 4) / 4) * 240;
+      }
+      chamberCard(i, x, y);
     }
+    // Summary card: saved stars and the Rift demo entrance.
+    double x = 92 + 3 * 317, y = 176;
+    g.setFill(Color.web("#140818"));
+    g.fillRoundRect(x, y, 294, 222, 8, 8);
+    g.setStroke(PARADOX.deriveColor(0, 1, 1, .6));
+    g.setLineWidth(1);
+    g.strokeRoundRect(x, y, 294, 222, 8, 8);
+    center("SAVED PROGRESS", x + 147, y + 28, 10, PARADOX, true);
+    star(x + 100, y + 72, 18, true);
+    text(progress.totalStars() + " / " + PuzzleRoom.count() * 3, x + 128, y + 82, 26, WHITE, true);
+    center("Stars are kept after you close the game.", x + 147, y + 118, 11, MUTED, false);
+    button("ENTER THE RIFT", x + 27, y + 150, 240, 33, this::enterRiftOnPurpose, false);
+    center("Demo: open the Rift on purpose", x + 147, y + 204, 10, MUTED, false);
     center(
-        "Press 1–8 to select. Gold tiles are timing shutters. M returns to your run. Escape returns"
-            + " to the menu.",
+        "Press 1–9, 0 for 10, − for 11. Red tiles show where echoes look. M returns to your run.",
         W / 2,
-        842,
+        930,
         13,
         MUTED,
         false);
   }
 
+  private void chamberCard(int number, double x, double y) {
+    PuzzleRoom candidate = PuzzleRoom.of(number);
+    Color color = Color.web(candidate.accent());
+    double w = 294, h = 222;
+    g.setFill(Color.web(candidate.vision() ? "#170c1c" : "#0a2030"));
+    g.fillRoundRect(x, y, w, h, 8, 8);
+    g.setStroke(color.deriveColor(0, 1, 1, .6));
+    g.setLineWidth(1);
+    g.strokeRoundRect(x, y, w, h, 8, 8);
+    center(
+        String.format("%02d", number) + " / " + candidate.difficulty(),
+        x + w / 2,
+        y + 24,
+        10,
+        color,
+        true);
+    double step = Math.min(Math.min(9, 72.0 / candidate.height()), 250.0 / candidate.width()),
+        mx = x + w / 2 - candidate.width() * step / 2,
+        my = y + 36;
+    for (int row = 0; row < candidate.height(); row++)
+      for (int col = 0; col < candidate.width(); col++) {
+        Position p = new Position(col, row);
+        char tile = candidate.tile(p);
+        if (tile == ' ') continue;
+        g.setFill(candidate.walkable(p) ? color.deriveColor(0, 1, .65, .65) : Color.web("#22364a"));
+        g.fillRect(mx + col * step, my + row * step, step - 1, step - 1);
+        if (!candidate.plateName(p).isEmpty()) {
+          g.setFill(CYAN);
+          g.fillRect(mx + col * step + 1, my + row * step + 1, step - 3, step - 3);
+        }
+        if (candidate.doors().containsKey(tile)) {
+          g.setFill(GOLD);
+          g.fillRect(mx + col * step + 1, my + row * step + 1, step - 3, step - 3);
+        }
+      }
+    center(candidate.title(), x + w / 2, y + 132, 17, WHITE, true);
+    stars(x + w / 2 - 50, y + 156, 8, progress.stars(number));
+    String best =
+        progress.solved(number)
+            ? "Best " + progress.bestMoves(number) + "  /  par " + Solutions.par(number)
+            : "Par " + Solutions.par(number) + "  /  " + candidate.maxEchoes()
+                + (candidate.maxEchoes() == 1 ? " echo" : " echoes");
+    text(best, x + w / 2 - 14, y + 161, 11, MUTED, false);
+    button(
+        "PLAY CHAMBER " + String.format("%02d", number),
+        x + 27,
+        y + 176,
+        240,
+        32,
+        () -> selectRoom(number),
+        true);
+  }
+
   private void victory() {
     g.setFill(Color.web("#020f1a", .88));
-    g.fillRect(W / 2 - 525, 230, 1050, 480);
+    g.fillRect(W / 2 - 525, 230, 1050, 450);
     center("T I M E L I N E   R E S T O R E D", W / 2, 328, 12, CYAN, true);
     center(
         world.state().room() == PuzzleRoom.count() ? "The loop is broken." : "An echo, recovered.",
@@ -870,20 +1302,33 @@ public final class GameView {
         16,
         MUTED,
         false);
+    int room = world.state().room();
     center(
         world.state().moves()
-            + " MOVES     /     "
+            + " MOVES  (PAR "
+            + Solutions.par(room)
+            + ")     /     "
             + world.state().echoes().size()
             + (world.state().echoes().size() == 1 ? " ECHO" : " ECHOES"),
         W / 2,
-        493,
+        486,
         12,
         CYAN,
         true);
+    stars(W / 2, 523, 15, lastStars);
+    center(
+        hintUsed
+            ? "Hint used: capped at one star.   Best: " + progress.bestMoves(room) + " moves"
+            : "Best: " + progress.bestMoves(room) + " moves   /   " + progress.stars(room) + " of 3 stars saved",
+        W / 2,
+        556,
+        12,
+        MUTED,
+        false);
     button(
         world.state().room() == PuzzleRoom.count() ? "BEGIN A NEW TIMELINE  ↵" : "NEXT CHAMBER  ↵",
         W / 2 - 160,
-        551,
+        590,
         320,
         53,
         this::nextRoom,
@@ -963,6 +1408,29 @@ public final class GameView {
       captureDelay.setOnFinished(e -> writeCapture());
     }
     requestCapture();
+  }
+
+  /**
+   * Developer QA only: plays a comma-separated script such as {@code P,WAIT:9000,SHOT:win,ENTER}
+   * through the same keyPress handler the keyboard uses. No operating-system keystrokes are sent.
+   */
+  public void runScript(List<String> steps, File shotDir) {
+    scripted = true;
+    if (steps.isEmpty()) return;
+    String step = steps.get(0).trim();
+    List<String> rest = steps.subList(1, steps.size());
+    double delay = .14;
+    if (step.startsWith("WAIT:")) delay = Integer.parseInt(step.substring(5)) / 1000.0;
+    else if (step.startsWith("SHOT:")) {
+      capturePath = new File(shotDir, step.substring(5) + ".png").getPath();
+      writeCapture();
+    } else if (step.equals("QUIT")) {
+      javafx.application.Platform.exit();
+      return;
+    } else if (!step.isEmpty()) keyPress(KeyCode.valueOf(step));
+    var pause = new PauseTransition(Duration.seconds(delay));
+    pause.setOnFinished(e -> runScript(rest, shotDir));
+    pause.play();
   }
 
   private void writeCapture() {
