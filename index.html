@@ -270,67 +270,110 @@ if(mode==='presenter' && launchParams.get('paired')==='1' && opener){
  if(Number.isInteger(i)&&Number.isInteger(j)&&slides[i]?.beats[j]){s=i;b=j}
 }
 function peerSpeaker(){return speaker&&!speaker.closed?speaker:mode==='audience'?opener:null}
-function tryPopup(url,name){try{return window.open(url,name,'popup,width=1280,height=800')}catch{return null}}
+function tryPopup(url,name,features='popup,width=1280,height=800'){try{return window.open(url,name,features)}catch{return null}}
 
 function pageURL(view){const u=new URL(location.href);u.searchParams.set('view',view);u.searchParams.set('session',session);return u.href}
 function messageTo(peer,type,more={}){if(peer&&!peer.closed)peer.postMessage({chrono:session,type,...more},'*')}
 function sendState(peer){messageTo(peer,'state',{s,b})}
-function openAudience(){if(audience&&!audience.closed){audience.focus();return}audience=tryPopup(pageURL('audience'),'chrono_'+session);popupBlocked=!audience;updateConsole()}
+let fullscreenStatus='';
+function openAudience(fullscreen=false){
+ if(audience&&!audience.closed){audience.focus();return}
+ const url=new URL(pageURL('audience'));
+ if(fullscreen===true)url.searchParams.set('enterFullscreen','1');
+ audience=tryPopup(url.href,'chrono_'+session,fullscreen===true?'popup,fullscreen,width=1280,height=800':undefined);
+ popupBlocked=!audience;
+ fullscreenStatus='';
+ updateConsole();
+}
 function updateConsole(){
  const sl=slides[s],after=b+1<sl.beats.length?sl.beats[b+1][0]:slides[s+1]?.beats[0][0];
  document.querySelector('#where').textContent=(sl.kind==='demo'?'Demo':sl.kind==='thanks'?'Closing':'Slide '+(s+1)+' / '+slides.findIndex(item=>item.kind==='demo'))+'   ·   Click '+(b+1)+' of '+sl.beats.length+'   ·   '+sl.time;
  document.querySelector('#say').textContent=sl.beats[b][1];
  document.querySelector('#consoleBack').disabled=!s&&!b;document.querySelector('#consoleNext').disabled=!after;
  document.querySelector('#launch').textContent=audience&&!audience.closed?'Show audience window':'Open audience window';
- document.querySelector('#connection').textContent=audience&&!audience.closed?'Audience window open':popupBlocked?'Your browser blocked the second window. Allow pop-ups for this site, then choose Open audience window.':'Open the audience window before presenting.';
+ document.querySelector('#connection').textContent=audience&&!audience.closed?(fullscreenStatus||'Audience window open'):popupBlocked?'Your browser blocked the second window. Allow pop-ups for this site, then choose Open audience window.':'Open the audience window before presenting.';
 }
 function initConsole(){
  document.body.classList.add('console');document.title='Presenter · CHRONO // SHIFT';
- document.body.innerHTML='<main id="console"><header><b>CHRONO // SHIFT</b><span>Presenter view</span><button id="launch">Open audience window</button></header><div class="consoleGrid"><div><iframe id="preview" title="Current presentation slide"></iframe><div class="consoleControls"><span id="where"></span><button id="consoleBack">Previous</button><button id="consoleNext">Next click →</button></div></div><section class="cuePanel"><h2>Speaker notes</h2><p id="say"></p></section></div><p id="connection" role="status"></p></main>';
+ document.body.innerHTML='<main id="console"><header><b>CHRONO // SHIFT</b><span>Presenter view</span><button id="launch">Open audience window</button><button id="audienceFullscreen" aria-keyshortcuts="F">Audience fullscreen (F)</button></header><div class="consoleGrid"><div><iframe id="preview" title="Current presentation slide"></iframe><div class="consoleControls"><span id="where"></span><button id="consoleBack">Previous</button><button id="consoleNext">Next click →</button></div></div><section class="cuePanel"><h2>Speaker notes</h2><p id="say"></p></section></div><p id="connection" role="status"></p></main>';
  const iframe=document.querySelector('#preview');preview=iframe.contentWindow;iframe.src=pageURL('preview');
- document.querySelector('#launch').onclick=openAudience;document.querySelector('#consoleBack').onclick=()=>move(-1);document.querySelector('#consoleNext').onclick=()=>move(1);
+ document.querySelector('#launch').onclick=()=>openAudience();document.querySelector('#audienceFullscreen').onclick=requestAudienceFullscreen;document.querySelector('#consoleBack').onclick=()=>move(-1);document.querySelector('#consoleNext').onclick=()=>move(1);
  const wrap=iframe.parentElement;function resizePreview(){const scale=wrap.clientWidth/1280;iframe.style.transform='scale('+scale+')';iframe.style.marginBottom=(720*scale-720)+'px'}new ResizeObserver(resizePreview).observe(wrap);resizePreview();
  updateConsole();setInterval(updateConsole,2000);
 }
-async function toggleAudienceFullscreen(){
+function audienceIsFullscreen(){
+ return Boolean(document.fullscreenElement||document.webkitFullscreenElement);
+}
+function reportFullscreen(status){messageTo(peerSpeaker(),'fullscreenStatus',{status})}
+function showFullscreenConfirmation(){
+ reportFullscreen('confirm');
+ if(document.querySelector('#fullscreenHint'))return;
+ const hint=document.createElement('button');
+ hint.id='fullscreenHint';
+ hint.textContent='Click to enter fullscreen';
+ hint.onclick=()=>toggleAudienceFullscreen(true);
+ document.body.append(hint);
+ hint.focus();
+}
+let remoteEntryTime=null;
+async function toggleAudienceFullscreen(enterOnly=false,remote=false){
  const root=document.documentElement;
  try{
-  if(document.fullscreenElement||document.webkitFullscreenElement){
-   await (document.exitFullscreen||document.webkitExitFullscreen).call(document);
+  if(audienceIsFullscreen()){
+   remoteEntryTime=null;
+   if(!enterOnly)await (document.exitFullscreen||document.webkitExitFullscreen).call(document);
   }else{
+   remoteEntryTime=remote?performance.now():null;
    await (root.requestFullscreen||root.webkitRequestFullscreen).call(root);
   }
   document.querySelector('#fullscreenHint')?.remove();
+  reportFullscreen(audienceIsFullscreen()?'on':'off');
  }catch{
-  if(document.querySelector('#fullscreenHint'))return;
-  const hint=document.createElement('button');
-  hint.id='fullscreenHint';
-  hint.textContent='Enter fullscreen · F';
-  hint.onclick=toggleAudienceFullscreen;
-  document.body.append(hint);
+  remoteEntryTime=null;
+  showFullscreenConfirmation();
  }
 }
 function requestAudienceFullscreen(){
  if(!consoleMode){
-  if(mode==='preview')messageTo(parent,'fullscreen');
-  else toggleAudienceFullscreen();
+  if(mode==='preview'){
+   try{parent.requestAudienceFullscreen()}catch{messageTo(parent,'fullscreen')}
+  }else toggleAudienceFullscreen();
   return;
  }
- if(!audience||audience.closed){openAudience();return}
+ if(!audience||audience.closed){openAudience(true);return}
+ audience.focus();
  const command={chrono:session,type:'fullscreen'};
+ fullscreenStatus='Requesting audience fullscreen…';
+ updateConsole();
+ setTimeout(()=>{
+  if(fullscreenStatus==='Requesting audience fullscreen…'){
+   fullscreenStatus='Press F in the audience window. If this session was already open, reopen the updated presentation.';
+   updateConsole();
+  }
+ },2500);
  try{
   if(location.protocol==='file:')messageTo(audience,'fullscreen');
   else audience.postMessage(command,{targetOrigin:location.origin,delegate:'fullscreen'});
  }catch{
   messageTo(audience,'fullscreen');
  }
- audience.focus();
 }
+document.addEventListener('fullscreenchange',()=>{
+ if(consoleMode||mode==='preview')return;
+ if(!audienceIsFullscreen() && remoteEntryTime!==null && performance.now()-remoteEntryTime<2000){
+  remoteEntryTime=null;
+  showFullscreenConfirmation();
+ }else reportFullscreen(audienceIsFullscreen()?'on':'off');
+});
 function requestMove(d){if(consoleMode)move(d);else if(mode==='preview')messageTo(parent,'move',{d});else if(peerSpeaker())messageTo(peerSpeaker(),'move',{d});else move(d)}
 window.addEventListener('message',e=>{
  const v=e.data;if(!v||v.chrono!==session)return;
- if(consoleMode){if(e.source!==preview&&e.source!==audience)return;if(v.type==='fullscreen'&&e.source===preview)requestAudienceFullscreen();else if(v.type==='focusSpeaker')window.focus();else if(v.type==='ready')sendState(e.source);else if(v.type==='move'&&[1,-1].includes(v.d))move(v.d);return}
- if(v.type==='fullscreen'&&mode!=='preview'&&e.source&&e.source===peerSpeaker()){toggleAudienceFullscreen();return}
+ if(consoleMode){if(e.source!==preview&&e.source!==audience)return;if(v.type==='fullscreenStatus'&&e.source===audience){
+   fullscreenStatus={on:'Audience is fullscreen.',off:'Audience window open',confirm:'Press F in the audience window or use its fullscreen button.'}[v.status]||'';
+   if(v.status==='confirm')audience.focus();
+   updateConsole();
+  }else if(v.type==='fullscreen'&&e.source===preview)requestAudienceFullscreen();else if(v.type==='focusSpeaker')window.focus();else if(v.type==='ready')sendState(e.source);else if(v.type==='move'&&[1,-1].includes(v.d))move(v.d);return}
+ if(v.type==='fullscreen'&&mode!=='preview'&&e.source&&e.source===peerSpeaker()){toggleAudienceFullscreen(false,true);return}
  if(e.source!==(mode==='preview'?parent:peerSpeaker())||v.type!=='state'||!Number.isInteger(v.s)||!Number.isInteger(v.b)||!slides[v.s]?.beats[v.b])return;
  if(s===v.s&&b===v.b)return;s=v.s;b=v.b;render()
 });
@@ -359,6 +402,12 @@ function startPair(){
 if(consoleMode)initConsole();else{
  document.body.classList.add('screen',mode);
  render();if(mode!=='start')messageTo(mode==='preview'?parent:peerSpeaker(),'ready');
+ if(mode==='audience'&&launchParams.get('enterFullscreen')==='1'){
+  const clean=new URL(location.href);
+  clean.searchParams.delete('enterFullscreen');
+  history.replaceState(history.state,'',clean.href);
+  toggleAudienceFullscreen(true);
+ }
  stage.addEventListener('click',e=>{if(!e.target.closest('a,button')&&!getSelection()?.toString())requestMove(1)});
 }
 
